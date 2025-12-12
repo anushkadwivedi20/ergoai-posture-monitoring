@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>ErgoAI – Real-Time Posture Monitoring Dashboard</title>
+
+  <!-- Socket.IO -->
+  <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: linear-gradient(135deg, #e3f2fd, #f0f7ff);
+      text-align: center;
+      margin: 0;
+      padding: 0;
+    }
+
+    .container {
+      max-width: 900px;
+      margin: auto;
+      padding: 30px 20px;
+    }
+
+    h1 {
+      font-size: 34px;
+      color: #1e88e5;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+
+    .subtext {
+      opacity: 0.85;
+      max-width: 650px;
+      margin: auto;
+      margin-bottom: 30px;
+      font-size: 17px;
+    }
+
+    .live-box {
+      display: flex;
+      justify-content: center;
+      gap: 25px;
+      flex-wrap: wrap;
+      margin-bottom: 40px;
+    }
+
+    .metric {
+      background: white;
+      padding: 20px 25px;
+      border-radius: 14px;
+      width: 180px;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+      transition: 0.2s;
+    }
+
+    .metric-label {
+      font-weight: 600;
+      color: #444;
+      margin-bottom: 5px;
+    }
+
+    .metric-value {
+      font-size: 26px;
+      font-weight: bold;
+    }
+
+    .chart-container {
+      background: white;
+      padding: 25px;
+      border-radius: 16px;
+      margin-bottom: 40px;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+    }
+
+    .chart-title {
+      font-size: 20px;
+      font-weight: 600;
+      color: #1565c0;
+      margin-bottom: 10px;
+    }
+
+    .range-btn {
+      padding: 6px 14px;
+      background: #bbdefb;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+      margin: 0 5px;
+      font-weight: 600;
+    }
+
+    .range-btn:hover {
+      background: #90caf9;
+    }
+  </style>
+</head>
+
+<body>
+<div class="container">
+
+  <h1>ErgoAI – Real-Time Posture Monitoring Dashboard</h1>
+  <p class="subtext">
+    The top metrics update live via WebSockets.  
+    Graphs below show historical data received from the ESP32.
+  </p>
+
+  <!-- LIVE METRIC CARDS -->
+  <div class="live-box">
+    <div class="metric">
+      <div class="metric-label">Pitch (°)</div>
+      <div id="pitch" class="metric-value">--</div>
+    </div>
+
+    <div class="metric">
+      <div class="metric-label">Distance (cm)</div>
+      <div id="dist" class="metric-value">--</div>
+    </div>
+
+    <div class="metric">
+      <div class="metric-label">Light</div>
+      <div id="light" class="metric-value">--</div>
+    </div>
+  </div>
+
+  <!-- PITCH CHART -->
+  <div class="chart-container">
+    <div class="chart-title">Pitch Over Time</div>
+    <canvas id="pitchChart"></canvas>
+    <div>
+      <button class="range-btn" onclick="setRange('pitch','1d')">1 Day</button>
+      <button class="range-btn" onclick="setRange('pitch','1w')">1 Week</button>
+      <button class="range-btn" onclick="setRange('pitch','1m')">1 Month</button>
+    </div>
+  </div>
+
+  <!-- DISTANCE CHART -->
+  <div class="chart-container">
+    <div class="chart-title">Distance Over Time</div>
+    <canvas id="distChart"></canvas>
+    <div>
+      <button class="range-btn" onclick="setRange('dist','1d')">1 Day</button>
+      <button class="range-btn" onclick="setRange('dist','1w')">1 Week</button>
+      <button class="range-btn" onclick="setRange('dist','1m')">1 Month</button>
+    </div>
+  </div>
+
+  <!-- LIGHT CHART -->
+  <div class="chart-container">
+    <div class="chart-title">Light Over Time</div>
+    <canvas id="lightChart"></canvas>
+    <div>
+      <button class="range-btn" onclick="setRange('light','1d')">1 Day</button>
+      <button class="range-btn" onclick="setRange('light','1w')">1 Week</button>
+      <button class="range-btn" onclick="setRange('light','1m')">1 Month</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  // --------------------------------------------------------------
+  // LIVE HISTORY BUFFERS (store all websocket values)
+  // --------------------------------------------------------------
+  let history = {
+    pitch: [],
+    dist: [],
+    light: []
+  };
+
+  const MAX_HISTORY = 5000; // avoids infinite memory growth
+
+  // --------------------------------------------------------------
+  // INITIALIZE CHARTS
+  // --------------------------------------------------------------
+  const pitchChart = new Chart(document.getElementById("pitchChart"), {
+    type: "line",
+    data: { labels: [], datasets: [{ label: "Pitch (°)", data: [], borderColor: "#1e88e5", tension:0.3 }] }
+  });
+
+  const distChart = new Chart(document.getElementById("distChart"), {
+    type: "line",
+    data: { labels: [], datasets: [{ label: "Distance (cm)", data: [], borderColor:"#43a047", tension:0.3 }] }
+  });
+
+  const lightChart = new Chart(document.getElementById("lightChart"), {
+    type: "line",
+    data: { labels: [], datasets: [{ label: "Light", data: [], borderColor:"#fb8c00", tension:0.3 }] }
+  });
+
+  // Mapping for convenience
+  const chartMap = {
+    pitch: pitchChart,
+    dist: distChart,
+    light: lightChart
+  };
+
+  // --------------------------------------------------------------
+  // WEBSOCKET CONNECTION
+  // --------------------------------------------------------------
+  const socket = io("http://<EC2_PUBLIC_IP>:5000");
+
+  socket.on("update", data => {
+    // Update live fields
+    document.getElementById("pitch").innerText = data.pitch;
+    document.getElementById("dist").innerText = data.dist;
+    document.getElementById("light").innerText = data.light;
+
+    // Save to history buffers
+    const timestamp = new Date().toLocaleTimeString();
+
+    history.pitch.push({ t: timestamp, v: data.pitch });
+    history.dist.push({ t: timestamp, v: data.dist });
+    history.light.push({ t: timestamp, v: data.light });
+
+    // Keep memory small
+    if (history.pitch.length > MAX_HISTORY) history.pitch.shift();
+    if (history.dist.length > MAX_HISTORY) history.dist.shift();
+    if (history.light.length > MAX_HISTORY) history.light.shift();
+
+    // Default chart auto-update (1 day mode)
+    updateChart("pitch", "1d");
+    updateChart("dist", "1d");
+    updateChart("light", "1d");
+
+    console.log("WebSocket:", data);
+  });
+
+  // --------------------------------------------------------------
+  // FILTERING LOGIC FOR BUTTONS
+  // (We simulate “1 day/week/month” using sample ranges)
+  // --------------------------------------------------------------
+
+  function setRange(type, range) {
+    updateChart(type, range);
+  }
+
+  function updateChart(type, range) {
+    const chart = chartMap[type];
+    const dataArr = history[type];
+
+    let filtered = [];
+
+    if (range === "1d") {
+      filtered = dataArr.slice(-50);  // last 50 points
+    } else if (range === "1w") {
+      filtered = dataArr.slice(-150); // last 150 points
+    } else {
+      filtered = dataArr.slice(-500); // last 500 points
+    }
+
+    chart.data.labels = filtered.map(e => e.t);
+    chart.data.datasets[0].data = filtered.map(e => e.v);
+    chart.update();
+  }
+</script>
+
+</body>
+</html>

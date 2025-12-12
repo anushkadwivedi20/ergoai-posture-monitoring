@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>ErgoAI Live Dashboard</title>
+  <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+  <style>
+    body { font-family: Arial; margin: 30px; }
+    h1 { color: #1e90ff; }
+    .box { padding: 15px; border: 1px solid #444; width: 250px; margin-bottom: 10px; }
+    .alert { font-weight: bold; color: red; }
+  </style>
+</head>                                                                      
+<body>
+
+<h1>ErgoAI Live Sensor Dashboard</h1>
+
+<div class="box">
+  <p><b>Pitch:</b> <span id="pitch">--</span></p>
+  <p><b>Distance:</b> <span id="dist">--</span> cm</p>
+  <p><b>Light:</b> <span id="light">--</span></p>
+  <p><b>Alert:</b> <span id="alert" class="alert">--</span></p>
+</div>
+
+<script>
+  const socket = io("http://98.92.40.237:5000");
+
+  socket.on("connect", () => {
+    console.log("Connected to WebSocket!");
+  });
+
+  socket.on("update", (data) => {
+    console.log("Received:", data);
+    document.getElementById("pitch").innerText = data.pitch;
+    document.getElementById("dist").innerText = data.dist;
+    document.getElementById("light").innerText = data.light;
+    document.getElementById("alert").innerText = data.alert ? "YES" : "NO";
+  });
+</script>
+
+</body>
+</html>
